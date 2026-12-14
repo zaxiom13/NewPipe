@@ -24,6 +24,7 @@ import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 import okhttp3.CompressionInterceptor;
+import okhttp3.ConnectionPool;
 import okhttp3.Gzip;
 import okhttp3.OkHttpClient;
 import okhttp3.RequestBody;
@@ -44,6 +45,7 @@ public final class DownloaderImpl extends Downloader {
 
     private DownloaderImpl(final OkHttpClient.Builder builder) {
         this.client = builder
+                .connectionPool(new ConnectionPool(16, 5, TimeUnit.MINUTES))
                 .readTimeout(30, TimeUnit.SECONDS)
 //                .cache(new Cache(new File(context.getExternalCacheDir(), "okhttp"),
 //                        16 * 1024 * 1024))

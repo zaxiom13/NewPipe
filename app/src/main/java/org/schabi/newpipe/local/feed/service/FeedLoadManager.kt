@@ -67,7 +67,7 @@ class FeedLoadManager(private val context: Context) {
         val defaultSharedPreferences = PreferenceManager.getDefaultSharedPreferences(context)
         val useFeedExtractor = defaultSharedPreferences.getBoolean(
             context.getString(R.string.feed_use_dedicated_fetch_method_key),
-            false
+            true
         )
 
         val outdatedThreshold = if (ignoreOutdatedThreshold) {
@@ -100,6 +100,12 @@ class FeedLoadManager(private val context: Context) {
         // they can be properly throttled every once in a while (see doOnNext below)
         val youtubeExtractionCount = AtomicInteger()
 
+        val parallelExtractions = if (useFeedExtractor) {
+            PARALLEL_EXTRACTIONS_FAST
+        } else {
+            PARALLEL_EXTRACTIONS
+        }
+
         return outdatedSubscriptions
             .take(1)
             .doOnNext {
@@ -118,15 +124,18 @@ class FeedLoadManager(private val context: Context) {
             .takeWhile { !cancelSignal.get() }
             .doOnNext { subscriptionEntity ->
                 // throttle YouTube extractions once every BATCH_SIZE to avoid being rate limited
-                if (subscriptionEntity.serviceId == ServiceList.YouTube.serviceId) {
+                // (RSS feed extractor doesn't need InnerTube batch throttling)
+                if (!useFeedExtractor &&
+                    subscriptionEntity.serviceId == ServiceList.YouTube.serviceId
+                ) {
                     val previousCount = youtubeExtractionCount.getAndIncrement()
                     if (previousCount != 0 && previousCount % BATCH_SIZE == 0) {
                         Thread.sleep(DELAY_BETWEEN_BATCHES_MILLIS.random())
                     }
                 }
             }
-            .parallel(PARALLEL_EXTRACTIONS, PARALLEL_EXTRACTIONS * 2)
-            .runOn(Schedulers.io(), PARALLEL_EXTRACTIONS * 2)
+            .parallel(parallelExtractions, parallelExtractions * 2)
+            .runOn(Schedulers.io(), parallelExtractions * 2)
             .filter { !cancelSignal.get() }
             .map { subscriptionEntity ->
                 loadStreams(subscriptionEntity, useFeedExtractor, defaultSharedPreferences)
@@ -351,25 +360,30 @@ class FeedLoadManager(private val context: Context) {
         const val GROUP_NOTIFICATION_ENABLED = -2L
 
         /**
-         * How many extractions will be running in parallel.
+         * How many extractions will be running in parallel (channel tabs mode).
          */
-        private const val PARALLEL_EXTRACTIONS = 3
+        private const val PARALLEL_EXTRACTIONS = 10
+
+        /**
+         * How many extractions will be running in parallel (fast dedicated feed / RSS mode).
+         */
+        private const val PARALLEL_EXTRACTIONS_FAST = 16
 
         /**
          * How many YouTube extractions to perform before waiting [DELAY_BETWEEN_BATCHES_MILLIS]
          * to avoid being rate limited
          */
-        private const val BATCH_SIZE = 50
+        private const val BATCH_SIZE = 100
 
         /**
          * Wait a random delay in this range once every [BATCH_SIZE] YouTube extractions to avoid
          * being rate limited
          */
-        private val DELAY_BETWEEN_BATCHES_MILLIS = (6000L..12000L)
+        private val DELAY_BETWEEN_BATCHES_MILLIS = (500L..1500L)
 
         /**
          * Number of items to buffer to mass-insert in the database.
          */
-        private const val BUFFER_COUNT_BEFORE_INSERT = 20
+        private const val BUFFER_COUNT_BEFORE_INSERT = 40
     }
 }
